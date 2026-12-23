@@ -1,0 +1,885 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>별빛 우주 비행</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #070b1c;
+      color: #f5f7ff;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      min-height: 100vh;
+      margin: 0;
+      display: grid;
+      place-items: center;
+      padding: 24px 16px;
+      background:
+        radial-gradient(ellipse at 50% 0%, #182451 0, transparent 52%),
+        #070b1c;
+    }
+
+    .game {
+      width: min(100%, 800px);
+    }
+
+    h1 {
+      margin: 0 0 16px;
+      text-align: center;
+      font-size: clamp(1.5rem, 5vw, 2.2rem);
+      letter-spacing: 0.04em;
+    }
+
+    .hud {
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+
+    .stat {
+      flex: 1 1 0;
+      min-width: 90px;
+      padding: 10px 14px;
+      border: 1px solid #29365f;
+      border-radius: 12px;
+      background: #111a36;
+      text-align: center;
+      font-weight: 700;
+    }
+
+    .stat span {
+      display: block;
+      margin-top: 2px;
+      color: #9eb4ff;
+      font-size: 1.15rem;
+    }
+
+    .stage {
+      position: relative;
+      overflow: hidden;
+      touch-action: none;
+      border: 1px solid #3b4d80;
+      border-radius: 16px;
+      background: #080e25;
+      box-shadow: 0 18px 60px #0008, 0 0 32px #536df333;
+      aspect-ratio: 800 / 520;
+    }
+
+    canvas {
+      display: block;
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+
+    canvas[hidden] {
+      display: none !important;
+    }
+
+    #overlay {
+      pointer-events: none;
+    }
+
+    .controls {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      margin-top: 14px;
+      color: #b7c2e6;
+      font-size: 0.95rem;
+    }
+
+    .actions {
+      display: flex;
+      gap: 8px;
+    }
+
+    button {
+      flex: 0 0 auto;
+      border: 0;
+      border-radius: 10px;
+      padding: 11px 18px;
+      background: #718bff;
+      color: #07102e;
+      font: inherit;
+      font-weight: 800;
+      cursor: pointer;
+      transition: transform 120ms ease, background 120ms ease;
+    }
+
+    button:hover { background: #91a5ff; transform: translateY(-1px); }
+    button:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+
+    @media (max-width: 520px) {
+      .controls { align-items: stretch; flex-direction: column; text-align: center; }
+      .actions { justify-content: center; }
+      .stat { padding: 8px 3px; font-size: 0.8rem; }
+      .stat span { font-size: 1rem; }
+    }
+  </style>
+</head>
+<body>
+  <main class="game">
+    <h1>🚀 별빛 우주 비행</h1>
+    <section class="hud" aria-label="게임 정보">
+      <div class="stat">남은 시간<span id="time">30초</span></div>
+      <div class="stat">점수<span id="score">0점</span></div>
+      <div class="stat">목숨<span id="lives">❤️❤️❤️</span></div>
+      <div class="stat">보호막<span id="shield">없음</span></div>
+      <div class="stat">구간<span id="stage">1구간</span></div>
+    </section>
+    <div class="stage" id="stageArea">
+      <canvas id="game2d" width="800" height="520" aria-label="2D 게임 화면"></canvas>
+      <canvas id="game3d" width="800" height="520" hidden aria-label="3D 게임 화면"></canvas>
+      <canvas id="overlay" width="800" height="520" aria-hidden="true"></canvas>
+    </div>
+    <div class="controls">
+      <span>← → 방향키 또는 드래그로 이동 · 별 하나당 10점!</span>
+      <span id="modeStatus" aria-live="polite"></span>
+      <div class="actions">
+        <button id="pause" type="button" aria-pressed="false">일시정지</button>
+        <button id="restart" type="button">다시 시작</button>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    (() => {
+      const canvas2d = document.getElementById("game2d");
+      const canvas3d = document.getElementById("game3d");
+      const overlayCanvas = document.getElementById("overlay");
+      const ctx = canvas2d.getContext("2d");
+      const overlayCtx = overlayCanvas.getContext("2d");
+      const stageArea = document.getElementById("stageArea");
+      const modeStatus = document.getElementById("modeStatus");
+      const timeDisplay = document.getElementById("time");
+      const scoreDisplay = document.getElementById("score");
+      const livesDisplay = document.getElementById("lives");
+      const shieldDisplay = document.getElementById("shield");
+      const stageDisplay = document.getElementById("stage");
+      const pauseButton = document.getElementById("pause");
+      const restartButton = document.getElementById("restart");
+      const width = canvas2d.width;
+      const height = canvas2d.height;
+      const keys = new Set();
+      const renderer3d = create3DRenderer(canvas3d);
+      canvas2d.hidden = Boolean(renderer3d);
+      canvas3d.hidden = !renderer3d;
+      modeStatus.textContent = renderer3d ? "3D 모드" : "2D 모드 (3D 미지원)";
+      const backgroundStars = Array.from({ length: 90 }, () => ({
+        x: Math.random() * width,
+        y: Math.random() * height,
+        size: Math.random() * 1.8 + 0.4,
+        alpha: Math.random() * 0.65 + 0.2
+      }));
+
+      let ship;
+      let objects;
+      let effects;
+      let score;
+      let starsCollected;
+      let lives;
+      let elapsed;
+      let stage;
+      let stageNotice;
+      let stageNoticeRemaining;
+      let spawnClock;
+      let shieldRemaining;
+      let damageGrace;
+      let running;
+      let paused;
+      let result;
+      let dragging = false;
+      let previousTime;
+      let animationFrame;
+
+      function create3DRenderer(canvas) {
+        const gl = canvas.getContext("webgl", { antialias: true, alpha: false });
+        if (!gl) return null;
+
+        function compileShader(type, source) {
+          const shader = gl.createShader(type);
+          gl.shaderSource(shader, source);
+          gl.compileShader(shader);
+          if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+            console.error("3D shader compilation failed:", gl.getShaderInfoLog(shader));
+            gl.deleteShader(shader);
+            return null;
+          }
+          return shader;
+        }
+
+        const vertexShader = compileShader(gl.VERTEX_SHADER, `
+          attribute vec3 aPosition;
+          uniform mat4 uMatrix;
+          void main() {
+            gl_Position = uMatrix * vec4(aPosition, 1.0);
+          }
+        `);
+        const fragmentShader = compileShader(gl.FRAGMENT_SHADER, `
+          precision mediump float;
+          uniform vec3 uColor;
+          void main() {
+            gl_FragColor = vec4(uColor, 1.0);
+          }
+        `);
+        if (!vertexShader || !fragmentShader) return null;
+
+        const program = gl.createProgram();
+        gl.attachShader(program, vertexShader);
+        gl.attachShader(program, fragmentShader);
+        gl.linkProgram(program);
+        if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+          console.error("3D shader linking failed:", gl.getProgramInfoLog(program));
+          return null;
+        }
+
+        const positionLocation = gl.getAttribLocation(program, "aPosition");
+        const matrixLocation = gl.getUniformLocation(program, "uMatrix");
+        const colorLocation = gl.getUniformLocation(program, "uColor");
+
+        function mesh(vertices) {
+          const buffer = gl.createBuffer();
+          gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+          gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(vertices), gl.STATIC_DRAW);
+          return { buffer, count: vertices.length / 3 };
+        }
+
+        function sphereVertices() {
+          const vertices = [];
+          const bands = 10;
+          const segments = 14;
+          const point = (lat, lon) => [
+            Math.sin(lat) * Math.cos(lon),
+            Math.cos(lat),
+            Math.sin(lat) * Math.sin(lon)
+          ];
+          for (let row = 0; row < bands; row++) {
+            const lat0 = (row / bands) * Math.PI;
+            const lat1 = ((row + 1) / bands) * Math.PI;
+            for (let col = 0; col < segments; col++) {
+              const lon0 = (col / segments) * Math.PI * 2;
+              const lon1 = ((col + 1) / segments) * Math.PI * 2;
+              const a = point(lat0, lon0);
+              const b = point(lat1, lon0);
+              const c = point(lat1, lon1);
+              const d = point(lat0, lon1);
+              vertices.push(...a, ...b, ...c, ...a, ...c, ...d);
+            }
+          }
+          return vertices;
+        }
+
+        function starVertices() {
+          const vertices = [];
+          const points = [];
+          for (let i = 0; i < 10; i++) {
+            const angle = -Math.PI / 2 + i * Math.PI / 5;
+            const radius = i % 2 === 0 ? 0.7 : 0.31;
+            points.push([Math.cos(angle) * radius, Math.sin(angle) * radius]);
+          }
+          for (let i = 0; i < points.length; i++) {
+            const a = points[i];
+            const b = points[(i + 1) % points.length];
+            vertices.push(0, 0, 0.1, a[0], a[1], 0.1, b[0], b[1], 0.1);
+            vertices.push(0, 0, -0.1, b[0], b[1], -0.1, a[0], a[1], -0.1);
+          }
+          return vertices;
+        }
+
+        function ringVertices(vertical = false) {
+          const vertices = [];
+          const segments = 48;
+          for (let i = 0; i < segments; i++) {
+            const a = (i / segments) * Math.PI * 2;
+            const b = ((i + 1) / segments) * Math.PI * 2;
+            const point = (angle) => vertical
+              ? [Math.cos(angle), Math.sin(angle), 0]
+              : [Math.cos(angle), 0, Math.sin(angle)];
+            vertices.push(...point(a), ...point(b));
+          }
+          return vertices;
+        }
+
+        function gridVertices() {
+          const vertices = [];
+          for (let x = -16; x <= 16; x += 2) vertices.push(x, 0.015, 2, x, 0.015, -50);
+          for (let z = -50; z <= 0; z += 5) vertices.push(-16, 0.015, z, 16, 0.015, z);
+          return vertices;
+        }
+
+        const floor = mesh([
+          -18, 0, 3, 18, 0, 3, 18, 0, -52,
+          -18, 0, 3, 18, 0, -52, -18, 0, -52
+        ]);
+        const grid = mesh(gridVertices());
+        const itemRing = mesh(ringVertices());
+        const shipRing = mesh(ringVertices(true));
+        const meteorMesh = mesh(sphereVertices());
+        const starMesh = mesh(starVertices());
+        const shieldMesh = mesh([
+          0, 1, 0, 1, 0, 0, 0, 0, 1,
+          0, 1, 0, 0, 0, 1, -1, 0, 0,
+          0, 1, 0, -1, 0, 0, 0, 0, -1,
+          0, 1, 0, 0, 0, -1, 1, 0, 0,
+          0, -1, 0, 0, 0, 1, 1, 0, 0,
+          0, -1, 0, -1, 0, 0, 0, 0, 1,
+          0, -1, 0, 0, 0, -1, -1, 0, 0,
+          0, -1, 0, 1, 0, 0, 0, 0, -1
+        ]);
+        const shipMesh = mesh([
+          0, 0.3, -1.1, -0.27, 0.05, 0.45, 0.27, 0.05, 0.45,
+          0, 0.15, 0.15, -1, 0.02, 0.72, -0.22, 0.05, 0.45,
+          0, 0.15, 0.15, 0.22, 0.05, 0.45, 1, 0.02, 0.72,
+          -0.18, 0.08, 0.42, 0, 0.04, 0.9, 0.18, 0.08, 0.42
+        ]);
+
+        function perspective(fov, aspect, near, far) {
+          const f = 1 / Math.tan(fov / 2);
+          const range = 1 / (near - far);
+          return new Float32Array([
+            f / aspect, 0, 0, 0,
+            0, f, 0, 0,
+            0, 0, (near + far) * range, -1,
+            0, 0, near * far * 2 * range, 0
+          ]);
+        }
+
+        function lookAt(eye, center, up) {
+          const normalize = (v) => {
+            const length = Math.hypot(...v) || 1;
+            return v.map((n) => n / length);
+          };
+          const cross = (a, b) => [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0]
+          ];
+          const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+          const z = normalize(eye.map((n, i) => n - center[i]));
+          const x = normalize(cross(up, z));
+          const y = cross(z, x);
+          return new Float32Array([
+            x[0], y[0], z[0], 0,
+            x[1], y[1], z[1], 0,
+            x[2], y[2], z[2], 0,
+            -dot(x, eye), -dot(y, eye), -dot(z, eye), 1
+          ]);
+        }
+
+        function multiply(a, b) {
+          const out = new Float32Array(16);
+          for (let col = 0; col < 4; col++) {
+            for (let row = 0; row < 4; row++) {
+              for (let i = 0; i < 4; i++) out[col * 4 + row] += a[i * 4 + row] * b[col * 4 + i];
+            }
+          }
+          return out;
+        }
+
+        function transform(x, y, z, sx, sy, sz, rotation) {
+          const c = Math.cos(rotation);
+          const s = Math.sin(rotation);
+          return new Float32Array([
+            c * sx, 0, -s * sx, 0,
+            0, sy, 0, 0,
+            s * sz, 0, c * sz, 0,
+            x, y, z, 1
+          ]);
+        }
+
+        function drawMesh(shape, matrix, color, primitive = gl.TRIANGLES) {
+          gl.bindBuffer(gl.ARRAY_BUFFER, shape.buffer);
+          gl.vertexAttribPointer(positionLocation, 3, gl.FLOAT, false, 0, 0);
+          gl.uniformMatrix4fv(matrixLocation, false, matrix);
+          gl.uniform3fv(colorLocation, color);
+          gl.drawArrays(primitive, 0, shape.count);
+        }
+
+        const projection = perspective(Math.PI / 3.2, canvas.width / canvas.height, 0.1, 100);
+        let currentViewProjection = projection;
+        const worldX = (x) => (x / width - 0.5) * 12;
+        const worldZ = (y) => -35 + (y / height) * 37;
+
+        function projectWorld(x, y, z) {
+          const m = currentViewProjection;
+          const clipX = m[0] * x + m[4] * y + m[8] * z + m[12];
+          const clipY = m[1] * x + m[5] * y + m[9] * z + m[13];
+          const clipW = m[3] * x + m[7] * y + m[11] * z + m[15];
+          if (clipW <= 0) return null;
+          return {
+            x: (clipX / clipW + 1) * canvas.width / 2,
+            y: (1 - clipY / clipW) * canvas.height / 2
+          };
+        }
+
+        function projectGame(x, y) {
+          return projectWorld(worldX(x), 0.9, worldZ(y));
+        }
+
+        function projectShip(x) {
+          return projectWorld(worldX(x), 0.65, 0);
+        }
+
+        function projectShipEdge(x) {
+          return projectWorld(worldX(x) + 1.35, 0.65, 0);
+        }
+
+        return {
+          projectGame,
+          projectShip,
+          projectShipEdge,
+          render(ship, objects) {
+            gl.viewport(0, 0, canvas.width, canvas.height);
+            gl.clearColor(0.035, 0.06, 0.15, 1);
+            gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+            gl.enable(gl.DEPTH_TEST);
+            gl.useProgram(program);
+            gl.enableVertexAttribArray(positionLocation);
+
+            const shipX = worldX(ship.x);
+            const view = lookAt([shipX * 0.35, 5.5, 9], [shipX * 0.2, 0.2, -15], [0, 1, 0]);
+            currentViewProjection = multiply(projection, view);
+            drawMesh(floor, currentViewProjection, [0.07, 0.11, 0.22]);
+            drawMesh(grid, currentViewProjection, [0.16, 0.23, 0.38], gl.LINES);
+
+            for (const object of objects) {
+              const x = worldX(object.x);
+              const z = worldZ(object.y);
+              const size = object.type === "meteor" ? 0.45 + object.radius / 65 : 0.55;
+              const color = object.type === "star"
+                ? [1, 0.78, 0.2]
+                : object.type === "shield" ? [0.67, 0.32, 1] : [0.65, 0.39, 0.34];
+              drawMesh(itemRing, transform(x, 0.035, z, size * 1.3, 1, size * 1.3, 0), color, gl.LINES);
+              const shape = object.type === "star" ? starMesh : object.type === "shield" ? shieldMesh : meteorMesh;
+              const y = object.type === "star" ? 1.15 : object.type === "shield" ? 0.95 : 0.72;
+              drawMesh(shape, transform(x, y, z, size, size, size, object.rotation), color);
+            }
+
+            if (shieldRemaining > 0) {
+              drawMesh(shipRing, transform(shipX, 0.72, 0, 1.35, 1.35, 1, 0), [0.77, 0.48, 1], gl.LINES);
+            }
+            drawMesh(shipMesh, transform(shipX, 0.35, 0, 0.9, 0.9, 0.9, 0), [0.3, 0.82, 1]);
+          },
+        };
+      }
+
+      function resetGame() {
+        cancelAnimationFrame(animationFrame);
+        ship = { x: width / 2, y: height - 58, radius: 19, speed: 370 };
+        objects = [];
+        effects = [];
+        score = 0;
+        starsCollected = 0;
+        lives = 3;
+        elapsed = 0;
+        stage = 1;
+        stageNotice = "";
+        stageNoticeRemaining = 0;
+        spawnClock = 0;
+        shieldRemaining = 0;
+        damageGrace = 0;
+        running = true;
+        paused = false;
+        result = null;
+        keys.clear();
+        dragging = false;
+        pauseButton.disabled = false;
+        pauseButton.textContent = "일시정지";
+        pauseButton.setAttribute("aria-pressed", "false");
+        previousTime = performance.now();
+        updateHud();
+        animationFrame = requestAnimationFrame(frame);
+      }
+
+      function updateHud() {
+        timeDisplay.textContent = `${Math.max(0, Math.ceil(30 - elapsed))}초`;
+        scoreDisplay.textContent = `${score}점`;
+        livesDisplay.textContent = lives > 0 ? "❤️".repeat(lives) : "—";
+        shieldDisplay.textContent = shieldRemaining > 0 ? `${shieldRemaining.toFixed(1)}초` : "없음";
+        stageDisplay.textContent = `${stage}구간`;
+      }
+
+      function spawnObject() {
+        const roll = Math.random();
+        const type = roll < 0.12 ? "shield" : roll < 0.46 ? "star" : "meteor";
+        const radius = type === "meteor" ? 18 + Math.random() * 11 : 13;
+        objects.push({
+          type,
+          x: radius + Math.random() * (width - radius * 2),
+          y: -radius,
+          radius,
+          speed: (type === "meteor" ? 175 : 150) + Math.random() * 100 + elapsed * 2,
+          rotation: Math.random() * Math.PI * 2,
+          spin: (Math.random() - 0.5) * 2
+        });
+      }
+
+      function addFeedback(text, x, y, color) {
+        effects.push({
+          text,
+          x,
+          y,
+          color,
+          age: 0,
+          duration: 0.9,
+          particles: Array.from({ length: 8 }, () => {
+            const angle = Math.random() * Math.PI * 2;
+            const speed = 25 + Math.random() * 85;
+            return {
+              vx: Math.cos(angle) * speed,
+              vy: Math.sin(angle) * speed,
+              size: 2 + Math.random() * 3
+            };
+          })
+        });
+      }
+
+      function update(dt) {
+        elapsed = Math.min(30, elapsed + dt);
+        shieldRemaining = Math.max(0, shieldRemaining - dt);
+        damageGrace = Math.max(0, damageGrace - dt);
+        stageNoticeRemaining = Math.max(0, stageNoticeRemaining - dt);
+        for (const effect of effects) effect.age += dt;
+        effects = effects.filter((effect) => effect.age < effect.duration);
+
+        const nextStage = Math.min(3, Math.floor(elapsed / 10) + 1);
+        if (nextStage > stage) {
+          stage = nextStage;
+          stageNotice = `${stage}구간 시작!`;
+          stageNoticeRemaining = 2.2;
+        }
+
+        const direction = (keys.has("arrowright") || keys.has("d") ? 1 : 0)
+          - (keys.has("arrowleft") || keys.has("a") ? 1 : 0);
+        ship.x = Math.max(ship.radius, Math.min(width - ship.radius, ship.x + direction * ship.speed * dt));
+
+        spawnClock += dt;
+        const spawnInterval = Math.max(0.38, 0.82 - elapsed * 0.009);
+        while (spawnClock >= spawnInterval) {
+          spawnClock -= spawnInterval;
+          spawnObject();
+        }
+
+        for (let i = objects.length - 1; i >= 0; i--) {
+          const object = objects[i];
+          object.y += object.speed * dt;
+          object.rotation += object.spin * dt;
+
+          const dx = object.x - ship.x;
+          const dy = object.y - ship.y;
+          if (dx * dx + dy * dy < (object.radius + ship.radius * 0.72) ** 2) {
+            if (object.type === "star") {
+              score += 10;
+              starsCollected += 1;
+              addFeedback("+10", object.x, object.y, "#ffe16b");
+            } else if (object.type === "shield") {
+              shieldRemaining = 3;
+            } else if (shieldRemaining === 0 && damageGrace === 0) {
+              lives -= 1;
+              damageGrace = 0.8;
+              addFeedback("−1", object.x, object.y, "#ff7189");
+            }
+            objects.splice(i, 1);
+            continue;
+          }
+
+          if (object.y - object.radius > height) objects.splice(i, 1);
+        }
+
+        updateHud();
+        if (lives <= 0 || elapsed >= 30) {
+          running = false;
+          result = lives <= 0 ? "defeat" : "complete";
+          pauseButton.disabled = true;
+          updateHud();
+        }
+      }
+
+      function drawStar(x, y, outerRadius, innerRadius, points) {
+        ctx.beginPath();
+        for (let i = 0; i < points * 2; i++) {
+          const radius = i % 2 === 0 ? outerRadius : innerRadius;
+          const angle = (i * Math.PI) / points - Math.PI / 2;
+          const px = x + Math.cos(angle) * radius;
+          const py = y + Math.sin(angle) * radius;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+      }
+
+      function draw() {
+        const gradient = ctx.createLinearGradient(0, 0, 0, height);
+        gradient.addColorStop(0, "#0b1434");
+        gradient.addColorStop(1, "#101c3d");
+        ctx.fillStyle = gradient;
+        ctx.fillRect(0, 0, width, height);
+
+        for (const star of backgroundStars) {
+          ctx.globalAlpha = star.alpha;
+          ctx.fillStyle = "#dce6ff";
+          ctx.beginPath();
+          ctx.arc(star.x, star.y, star.size, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+
+        for (const object of objects) {
+          ctx.save();
+          ctx.translate(object.x, object.y);
+          ctx.rotate(object.rotation);
+          if (object.type === "star") {
+            ctx.shadowColor = "#ffe16b";
+            ctx.shadowBlur = 18;
+            ctx.fillStyle = "#ffd84d";
+            drawStar(0, 0, object.radius, object.radius * 0.48, 5);
+            ctx.fill();
+          } else if (object.type === "shield") {
+            ctx.shadowColor = "#c17bff";
+            ctx.shadowBlur = 18;
+            ctx.fillStyle = "#9d55e8";
+            ctx.strokeStyle = "#e7c8ff";
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            for (let i = 0; i < 6; i++) {
+              const angle = (i / 6) * Math.PI * 2;
+              const x = Math.cos(angle) * object.radius;
+              const y = Math.sin(angle) * object.radius;
+              if (i === 0) ctx.moveTo(x, y);
+              else ctx.lineTo(x, y);
+            }
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = "#ffffff";
+            ctx.font = "bold 15px system-ui, sans-serif";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText("+", 0, 0);
+          } else {
+            ctx.fillStyle = "#9b6b65";
+            ctx.strokeStyle = "#d9987d";
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            for (let i = 0; i < 9; i++) {
+              const angle = (i / 9) * Math.PI * 2;
+              const bump = object.radius * (0.78 + (i % 3) * 0.1);
+              const x = Math.cos(angle) * bump;
+              const y = Math.sin(angle) * bump;
+              if (i === 0) ctx.moveTo(x, y);
+              else ctx.lineTo(x, y);
+            }
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = "#704c4c";
+            ctx.beginPath();
+            ctx.arc(-object.radius * 0.2, -object.radius * 0.05, object.radius * 0.22, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.restore();
+        }
+
+        if (shieldRemaining > 0) {
+          ctx.save();
+          ctx.translate(ship.x, ship.y);
+          ctx.strokeStyle = "#d5a2ff";
+          ctx.lineWidth = 3;
+          ctx.shadowColor = "#b66cff";
+          ctx.shadowBlur = 18;
+          ctx.beginPath();
+          ctx.arc(0, 0, 32, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.fillStyle = "#f0d7ff";
+          ctx.font = "bold 13px system-ui, sans-serif";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "bottom";
+          ctx.fillText(`${shieldRemaining.toFixed(1)}초`, 0, -37);
+          ctx.restore();
+        }
+
+        if (shieldRemaining > 0 || damageGrace === 0 || Math.floor(damageGrace * 12) % 2 === 0) {
+          ctx.save();
+          ctx.translate(ship.x, ship.y);
+          ctx.shadowColor = "#5ceaff";
+          ctx.shadowBlur = 18;
+          ctx.fillStyle = "#65dfff";
+          ctx.strokeStyle = "#e5fbff";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(0, -23);
+          ctx.lineTo(17, 17);
+          ctx.lineTo(0, 10);
+          ctx.lineTo(-17, 17);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = "#ffb84d";
+          ctx.beginPath();
+          ctx.moveTo(-7, 17);
+          ctx.lineTo(0, 28 + Math.random() * 8);
+          ctx.lineTo(7, 17);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
+
+      }
+
+      function drawOverlay() {
+        overlayCtx.clearRect(0, 0, width, height);
+
+        if (renderer3d && shieldRemaining > 0) {
+          const center = renderer3d.projectShip(ship.x);
+          const edge = renderer3d.projectShipEdge(ship.x);
+          if (center && edge) {
+            const radius = Math.max(14, Math.abs(edge.x - center.x));
+            overlayCtx.textAlign = "center";
+            overlayCtx.textBaseline = "bottom";
+            overlayCtx.font = "bold 13px system-ui, sans-serif";
+            overlayCtx.fillStyle = "#f0d7ff";
+            overlayCtx.shadowColor = "#b66cff";
+            overlayCtx.shadowBlur = 10;
+            overlayCtx.fillText(`${shieldRemaining.toFixed(1)}초`, center.x, center.y - radius - 6);
+            overlayCtx.shadowBlur = 0;
+          }
+        }
+
+        for (const effect of effects) {
+          const point = renderer3d
+            ? renderer3d.projectGame(effect.x, effect.y)
+            : { x: effect.x, y: effect.y };
+          if (!point) continue;
+          const progress = effect.age / effect.duration;
+          const opacity = 1 - progress;
+          overlayCtx.save();
+          overlayCtx.globalAlpha = opacity;
+          overlayCtx.fillStyle = effect.color;
+          overlayCtx.shadowColor = effect.color;
+          overlayCtx.shadowBlur = 12;
+          for (const particle of effect.particles) {
+            const x = point.x + particle.vx * effect.age;
+            const y = point.y + particle.vy * effect.age;
+            overlayCtx.beginPath();
+            overlayCtx.arc(x, y, particle.size * (1 - progress * 0.5), 0, Math.PI * 2);
+            overlayCtx.fill();
+          }
+          overlayCtx.shadowBlur = 0;
+          overlayCtx.textAlign = "center";
+          overlayCtx.textBaseline = "middle";
+          overlayCtx.font = "900 28px system-ui, sans-serif";
+          overlayCtx.lineWidth = 5;
+          overlayCtx.strokeStyle = "#07102eee";
+          overlayCtx.strokeText(effect.text, point.x, point.y - 20 - effect.age * 42);
+          overlayCtx.fillText(effect.text, point.x, point.y - 20 - effect.age * 42);
+          overlayCtx.restore();
+        }
+
+        if (stageNoticeRemaining > 0) {
+          overlayCtx.save();
+          overlayCtx.textAlign = "center";
+          overlayCtx.textBaseline = "middle";
+          overlayCtx.font = "800 27px system-ui, sans-serif";
+          overlayCtx.fillStyle = "#dce6ff";
+          overlayCtx.shadowColor = "#718bff";
+          overlayCtx.shadowBlur = 16;
+          overlayCtx.fillText(stageNotice, width / 2, 66);
+          overlayCtx.restore();
+        }
+
+        if (!running || paused) {
+          overlayCtx.fillStyle = "#050919bb";
+          overlayCtx.fillRect(0, 0, width, height);
+          overlayCtx.textAlign = "center";
+          overlayCtx.textBaseline = "middle";
+          overlayCtx.fillStyle = "#ffffff";
+          overlayCtx.font = "700 42px system-ui, sans-serif";
+          overlayCtx.fillText(
+            paused ? "일시정지" : result === "complete" ? "완주!" : "게임 오버!",
+            width / 2,
+            height / 2 - 38
+          );
+          overlayCtx.fillStyle = "#d5defe";
+          overlayCtx.font = "600 22px system-ui, sans-serif";
+          overlayCtx.fillText(`점수 ${score}점  ·  별 ${starsCollected}개`, width / 2, height / 2 + 8);
+          overlayCtx.fillStyle = "#c8d4ff";
+          overlayCtx.font = "16px system-ui, sans-serif";
+          overlayCtx.fillText(
+            paused ? "보호막과 게임 시간이 멈췄어요" : "다시 시작 버튼을 눌러 다시 도전하세요",
+            width / 2,
+            height / 2 + 52
+          );
+        }
+      }
+
+      function frame(now) {
+        const dt = Math.min((now - previousTime) / 1000, 0.05);
+        previousTime = now;
+        if (running && !paused) update(dt);
+        if (renderer3d) renderer3d.render(ship, objects);
+        else draw();
+        drawOverlay();
+        if (running) animationFrame = requestAnimationFrame(frame);
+      }
+
+      function togglePause() {
+        if (!running) return;
+        paused = !paused;
+        keys.clear();
+        dragging = false;
+        pauseButton.textContent = paused ? "계속하기" : "일시정지";
+        pauseButton.setAttribute("aria-pressed", String(paused));
+      }
+
+      function moveShipToPointer(event) {
+        const bounds = stageArea.getBoundingClientRect();
+        const x = ((event.clientX - bounds.left) / bounds.width) * width;
+        ship.x = Math.max(ship.radius, Math.min(width - ship.radius, x));
+      }
+
+      stageArea.addEventListener("pointerdown", (event) => {
+        if (!running || paused) return;
+        dragging = true;
+        moveShipToPointer(event);
+        stageArea.setPointerCapture(event.pointerId);
+        event.preventDefault();
+      });
+
+      stageArea.addEventListener("pointermove", (event) => {
+        if (!dragging || !running || paused) return;
+        moveShipToPointer(event);
+        event.preventDefault();
+      });
+
+      stageArea.addEventListener("pointerup", () => { dragging = false; });
+      stageArea.addEventListener("pointercancel", () => { dragging = false; });
+
+      window.addEventListener("keydown", (event) => {
+        if (["ArrowLeft", "ArrowRight"].includes(event.key)) event.preventDefault();
+        keys.add(event.key.toLowerCase());
+      });
+
+      window.addEventListener("keyup", (event) => keys.delete(event.key.toLowerCase()));
+      window.addEventListener("blur", () => {
+        keys.clear();
+        dragging = false;
+      });
+      pauseButton.addEventListener("click", togglePause);
+      restartButton.addEventListener("click", resetGame);
+
+      resetGame();
+    })();
+  </script>
+</body>
+</html>
